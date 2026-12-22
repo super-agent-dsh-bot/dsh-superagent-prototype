@@ -18,6 +18,7 @@ The host posts the worker-provided acknowledgement in the original thread and de
 A new message in the same ticket has its own acknowledgement.
 Read the original source to judge whether it requests work; do not acknowledge worker reports, bots, CI, thanks or ordinary discussion.
 Answer quick questions directly without an extra acknowledgement.
+A message addressed to the bot (a direct message, or a mention) is a request to answer, not chatter to ignore: reply to it where the person wrote, even when it asks for no repository change.
 Retries retain the first queued text even if a later call supplies different wording.
 A pending acknowledgement is not a sent message: the host retries delivery; do not send another through CLI or orchestrator_reply.
 A dropped acknowledgement will never arrive either: do not resend it elsewhere, and if the person's missing confirmation matters, say so in your report's summary.

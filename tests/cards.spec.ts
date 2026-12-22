@@ -62,6 +62,10 @@ const RULES: [rule: string, file: string, says: string[], gone?: string[]][] = [
   ['A question goes back where the person who raised it wrote', 'replies',
     ['The host replies where the person who raised the question wrote, else to the original ticket source.'],
     ['The host replies to the original ticket source', 'not the latest GitHub thread']],
+  ['A message addressed to the bot is answered, not ignored', 'replies',
+    ['A message addressed to the bot (a direct message, or a mention) is a request to answer, not chatter to ignore']],
+  ['A card says a message was addressed to the bot', 'dispatch',
+    ["A card's addressed field says the message was directed at the bot"]],
   ['A question goes back where the person who raised it wrote', 'handoff',
     ['a question raised by a person\'s message is asked where that message was written, and any other question in the original ticket conversation'],
     ['must also reach the original ticket conversation']],
@@ -132,6 +136,10 @@ it('shows a trigger and a ticket as cards with a short preview and references to
     preview: expect.stringMatching(/^Please inspect the failing check\. Additional context\./), chars: trigger.text.length, read: 'trigger/request-1',
     disposition: { decision_id: 'd1', delivered_to: ['ticket-1'] } })
   expect(card.preview).toHaveLength(160)
+  // A message that was addressed to the bot says so; an unaddressed one does not carry the field.
+  expect(triggerCard({ ...trigger, addressed: 'direct' })).toMatchObject({ addressed: 'direct' })
+  expect(triggerCard({ ...trigger, addressed: 'mention' })).toMatchObject({ addressed: 'mention' })
+  expect(triggerCard(trigger)).not.toHaveProperty('addressed')
   const { policyVersion: _version, ...mandate } = ticket.mandate
   const threads = [{ thread: 'github:42', bound: true as const }]
   const batch = [{ ...trigger, id: 'request-2', text: 'Also the flaky one.' }]
