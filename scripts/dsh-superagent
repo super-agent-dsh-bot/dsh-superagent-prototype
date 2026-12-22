@@ -129,8 +129,52 @@ def status(args):
     return outcome(pids, current)
 
 
+def systemd_unit(profile):
+    """Return the systemd user unit name when this profile is managed by systemd, else None.
+
+    The unit is named ``dsh-<profile>.service`` and lives in the user's systemd
+    directory. When it exists, systemd owns the process: it supervises it,
+    restarts it after a crash, and starts it at boot. The script must then
+    delegate to systemd instead of spawning a second instance of its own.
+
+    The unit must also name this checkout as its working directory: a unit for
+    another checkout, or a copy of this script running elsewhere, does not
+    manage this profile.
+    """
+    unit = 'dsh-' + profile + '.service'
+    path = Path.home() / '.config' / 'systemd' / 'user' / unit
+    if not path.exists():
+        return None
+    if not shutil.which('systemctl'):
+        return None
+    try:
+        text = path.read_text()
+    except OSError:
+        return None
+    if not re.search(r'^WorkingDirectory=' + re.escape(str(ROOT)) + r'\s*$', text, re.M):
+        return None
+    return unit
+
+
 def stop(args, intentional=True):
     """Stop the service gracefully, recording a manual stop marker when `intentional` is True."""
+    unit = systemd_unit(args.profile)
+    if unit:
+        # systemd owns the process: stop it through systemd so the unit's own
+        # restart policy applies (a deliberate stop stays stopped) and the
+        # whole process group -- including the Feishu event consumer -- is
+        # cleaned up.
+        if intentional:
+            (control(args.profile) / 'manually-stopped').write_text(time.strftime('%Y-%m-%dT%H:%M:%S%z') + '\n')
+        subprocess.run(['systemctl', '--user', 'stop', unit], check=True)
+        deadline = time.monotonic() + args.stop_timeout
+        while processes(args.profile):
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Graceful stop timed out; check status.')
+            time.sleep(0.5)
+        (control(args.profile) / 'service.pid').unlink(missing_ok=True)
+        print('dsh-superagent stopped. Automatic recovery is paused until start/restart.' if intentional else 'dsh-superagent stopped.')
+        return
     pids = processes(args.profile)
     if len(pids) > 1:
         raise RuntimeError('Multiple dsh-superagent processes found; refusing to choose one.')
@@ -158,6 +202,31 @@ def prune_logs(profile):
 
 def start(args):
     session = 'dsh-' + args.profile
+    unit = systemd_unit(args.profile)
+    if unit:
+        # systemd owns the process. Starting it through systemd keeps a
+        # single owner: spawning a second instance here would race systemd's
+        # own supervision of the same profile and leave the orchestrator's
+        # state lock contended.
+        subprocess.run(['systemctl', '--user', 'start', unit], check=True)
+        (control(args.profile) / 'manually-stopped').unlink(missing_ok=True)
+        deadline = time.monotonic() + args.timeout
+        while time.monotonic() < deadline:
+            current = state(args.url)
+            if processes(args.profile) and runtime_up(current):
+                code = status(args)
+                if current['setup']:
+                    print('dsh-superagent is waiting for setup: ' + str(current['setup'].get('detail', '')))
+                    print('Open the URL DSH printed in the log, then the dsh-superagent overview.')
+                if current['feishu']:
+                    print('dsh-superagent runs without Feishu: ' + str(current['feishu'].get('detail', '')))
+                    print('Fix it on the Feishu card of the Source settings.')
+                for name, detail in part_errors(current).items():
+                    print(f'{name} reports an error, which a restart does not fix: {detail}')
+                return code
+            time.sleep(1)
+        status(args)
+        raise RuntimeError('Startup health check timed out; inspect the journal.')
     pids = processes(args.profile)
     if len(pids) > 1:
         raise RuntimeError('Multiple dsh-superagent processes found; refusing to start another.')
